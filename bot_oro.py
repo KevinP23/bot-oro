@@ -2,6 +2,8 @@
 Bot de alertas de trading para oro (XAUUSD) vía Telegram.
 
 Estrategia: EMA50 / EMA200 + RSI(14) + MACD(12,26,9)
+Los indicadores se calculan directamente con pandas (sin pandas_ta,
+que tiene problemas de compatibilidad con versiones recientes de pandas).
 Corre una sola vez por ejecución (pensado para GitHub Actions con cron).
 """
 
@@ -11,7 +13,6 @@ import json
 import requests
 import yfinance as yf
 import pandas as pd
-import pandas_ta as ta
 
 # ---------- Configuración ----------
 SYMBOL = "GC=F"  # Futuro de oro (Yahoo Finance). Alternativa: "XAUUSD=X"
@@ -56,18 +57,45 @@ def obtener_datos():
     df = yf.download(SYMBOL, interval=INTERVAL, period=LOOKBACK, progress=False)
     if df.empty:
         raise RuntimeError("No se pudo descargar el precio del oro (yfinance devolvió vacío).")
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
     df.dropna(inplace=True)
     return df
 
 
-def calcular_indicadores(df: pd.DataFrame) -> pd.DataFrame:
-    df["EMA50"] = ta.ema(df["Close"], length=50)
-    df["EMA200"] = ta.ema(df["Close"], length=200)
-    df["RSI"] = ta.rsi(df["Close"], length=14)
+def calcular_ema(serie: pd.Series, periodo: int) -> pd.Series:
+    return serie.ewm(span=periodo, adjust=False).mean()
 
-    macd = ta.macd(df["Close"], fast=12, slow=26, signal=9)
-    df["MACD"] = macd["MACD_12_26_9"]
-    df["MACD_SIGNAL"] = macd["MACDs_12_26_9"]
+
+def calcular_rsi(serie: pd.Series, periodo: int = 14) -> pd.Series:
+    delta = serie.diff()
+    ganancia = delta.clip(lower=0)
+    perdida = -delta.clip(upper=0)
+
+    media_ganancia = ganancia.ewm(alpha=1 / periodo, min_periods=periodo, adjust=False).mean()
+    media_perdida = perdida.ewm(alpha=1 / periodo, min_periods=periodo, adjust=False).mean()
+
+    rs = media_ganancia / media_perdida
+    rsi = 100 - (100 / (1 + rs))
+    return rsi
+
+
+def calcular_macd(serie: pd.Series, rapida: int = 12, lenta: int = 26, senal: int = 9):
+    ema_rapida = calcular_ema(serie, rapida)
+    ema_lenta = calcular_ema(serie, lenta)
+    macd = ema_rapida - ema_lenta
+    macd_senal = calcular_ema(macd, senal)
+    return macd, macd_senal
+
+
+def calcular_indicadores(df: pd.DataFrame) -> pd.DataFrame:
+    df["EMA50"] = calcular_ema(df["Close"], 50)
+    df["EMA200"] = calcular_ema(df["Close"], 200)
+    df["RSI"] = calcular_rsi(df["Close"], 14)
+
+    macd, macd_senal = calcular_macd(df["Close"], 12, 26, 9)
+    df["MACD"] = macd
+    df["MACD_SIGNAL"] = macd_senal
 
     df.dropna(inplace=True)
     return df
@@ -125,6 +153,23 @@ def main():
     estado = cargar_ultimo_estado()
 
     if senal is None:
+        print("Sin señal en esta ejecución.")
+        return
+
+    if senal == estado.get("ultima_senal"):
+        print(f"Señal repetida ({senal}), no se reenvía.")
+        return
+
+    mensaje = formatear_mensaje(senal, df)
+    enviar_telegram(mensaje)
+    print(f"Señal enviada: {senal}")
+
+    estado["ultima_senal"] = senal
+    guardar_estado(estado)
+
+
+if __name__ == "__main__":
+    main()    if senal is None:
         print("Sin señal en esta ejecución.")
         return
 
