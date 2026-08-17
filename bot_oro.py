@@ -169,21 +169,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()    if senal is None:
-        print("Sin señal en esta ejecución.")
-        return
-
-    if senal == estado.get("ultima_senal"):
-        print(f"Señal repetida ({senal}), no se reenvía.")
-        return
-
-    mensaje = formatear_mensaje(senal, df)
-    enviar_telegram(mensaje)
-    print(f"Señal enviada: {senal}")
-
-    estado["ultima_senal"] = senal
-    guardar_estado(estado)
-
-
-if __name__ == "__main__":
     main()
